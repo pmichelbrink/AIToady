@@ -1,0 +1,17 @@
+{
+  "dataDir": "C:\\AIToady\\EmailArchive",
+  "port": 8020,
+  "defaultChatModel": "Ollama::gemma4:12b",
+  "defaultEmbeddingModel": "Ollama::qwen3-embedding:0.6b",
+  "numCtx": 16384,
+  "maxContextMessages": 12,
+  "requestTimeout": 600,
+  "saveRawEml": false,
+  "requireAccessCode": true,
+  "providers": [
+    { "name": "Ollama", "type": "ollama", "url": "http://127.0.0.1:11434" },
+    { "name": "LM Studio", "type": "openai", "url": "http://127.0.0.1:1234/v1" },
+    { "name": "llama.cpp", "type": "openai", "url": "http://127.0.0.1:8080/v1" },
+    { "name": "Jan", "type": "openai", "url": "http://127.0.0.1:1337/v1" }
+  ]
+}
