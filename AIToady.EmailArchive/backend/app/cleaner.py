@@ -112,6 +112,52 @@ def _is_reply_header(lines: list[str], i: int) -> bool:
     return False
 
 
+# Forwards --------------------------------------------------------------------------------------
+# A forwarded message is content the sender chose to pass on, often not found anywhere else in the
+# archive, so it is kept. Quoted replies are earlier messages of the same conversation and are cut.
+
+_FORWARD_MARKERS = [re.compile(p, re.IGNORECASE) for p in (
+    r"^\s*-{2,}\s*(Forwarded|Weitergeleitete|Doorgestuurd)\s+(message|Nachricht|bericht)\s*-{2,}\s*$",
+    r"^\s*-{2,}\s*Message transf[ée]r[ée]\s*-{2,}\s*$",
+    r"^\s*-{2,}\s*Mensaje reenviado\s*-{2,}\s*$",
+    r"^\s*Begin forwarded message\s*:\s*$",
+    r"^\s*Start of forwarded message\s*:?\s*$",
+    r"^\s*-+\s*Forwarded by\b.*$",
+)]
+# "Fw:", "Fwd:" and their translations, as the first prefix ("Re: Fwd:" is a reply to a forward).
+_FORWARD_SUBJECT = re.compile(r"^\s*(fwd?|wg|tr|rv|enc|doorst)\s*:", re.IGNORECASE)
+_DASHED_REPLY_HEADER = re.compile(r"^\s*-{2,}\s*On\b.{0,400}\bwrote:\s*$", re.IGNORECASE)  # Yahoo forwards
+_QUOTE_PREFIX = re.compile(r"^\s*(>\s?)+")
+
+
+def is_forward_subject(subject: str | None) -> bool:
+    return bool(_FORWARD_SUBJECT.match(subject or ""))
+
+
+def split_forward(text: str, forward_subject: bool = False) -> tuple[str, str]:
+    """Split a body into (the sender's own text, the forwarded message); the second is "" if none.
+
+    A forward starts at a marker such as "---------- Forwarded message ---------". In an email whose
+    subject says it is a forward, an Outlook-style header block or quoted (">") text starts it too.
+    Without that subject, a reply header ("On ... wrote:") before any marker means a reply, not a forward.
+    """
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        unquoted = _QUOTE_PREFIX.sub("", line)
+        if forward_subject:
+            starts = (any(p.match(unquoted) for p in _FORWARD_MARKERS) or _is_reply_header(lines, i)
+                      or bool(_DASHED_REPLY_HEADER.match(line)) or line.lstrip().startswith(">"))
+        else:
+            if i > 0 and _is_reply_header(lines, i):
+                return text, ""
+            starts = any(p.match(line) for p in _FORWARD_MARKERS)
+        if starts:
+            start = i - 1 if i > 0 and _UNDERSCORES.match(lines[i - 1]) else i
+            forwarded = "\n".join(_QUOTE_PREFIX.sub("", l) for l in lines[start:]).strip()
+            return "\n".join(lines[:start]).strip(), forwarded
+    return text, ""
+
+
 def strip_quoted(text: str) -> tuple[str, bool]:
     """Remove the quoted earlier message from a reply. Returns (text, anything_removed)."""
     lines = text.split("\n")
@@ -221,6 +267,9 @@ def strip_signature(body: str, sender: str, stats: SignatureStats | None) -> tup
 
 # Whole pipeline --------------------------------------------------------------------------------
 
+# Bump when cleaning changes, so conversations extracted earlier are cleaned again (see reclean.py).
+CLEAN_VERSION = "2"  # 2: forwarded messages are kept
+
 _INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"), None)
 
 
@@ -237,21 +286,30 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def prepare_body(body_text: str | None, body_html: str | None) -> tuple[str, bool]:
-    """Pick the best body, convert to text and strip quoted replies."""
+def prepare_body(body_text: str | None, body_html: str | None, subject: str = "") -> tuple[str, str, bool]:
+    """Pick the best body and convert it to text. Returns (the sender's own text with quoted replies
+    removed, the forwarded message or "", whether quoted text was removed)."""
     if body_text and body_text.strip():
         text = body_text
     elif body_html:
         text = html_to_text(body_html)
     else:
         text = ""
-    return strip_quoted(normalize_text(text))
+    own, forwarded = split_forward(normalize_text(text), is_forward_subject(subject))
+    if not own.strip():
+        return "", forwarded, False
+    body, quoted = strip_quoted(own)
+    return body, forwarded, quoted
 
 
 def clean_message(body_text: str | None, body_html: str | None, sender: str,
-                  stats: SignatureStats | None, observe: bool = False) -> CleanResult:
-    body, quoted = prepare_body(body_text, body_html)
-    if observe and stats is not None:
+                  stats: SignatureStats | None, observe: bool = False, subject: str = "") -> CleanResult:
+    """The text for search and the LLM: the sender's own words without quotes or signature, followed
+    by any forwarded message in full."""
+    body, forwarded, quoted = prepare_body(body_text, body_html, subject)
+    if observe and stats is not None and body:
         stats.observe(sender, body)
-    text, signature = strip_signature(body, sender, stats)
+    text, signature = strip_signature(body, sender, stats) if body else ("", "")
+    if forwarded:
+        text = f"{text}\n\n{forwarded}" if text.strip() else forwarded
     return CleanResult(normalize_text(text), signature, quoted)

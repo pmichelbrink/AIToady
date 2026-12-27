@@ -15,8 +15,11 @@ import Link from '@mui/material/Link'
 import Stack from '@mui/material/Stack'
 import Switch from '@mui/material/Switch'
 import Typography from '@mui/material/Typography'
+import Button from '@mui/material/Button'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesomeOutlined'
 import CloseIcon from '@mui/icons-material/Close'
 import { getJson } from '../api'
+import { SummaryPanel } from './Summary'
 import { formatDate, personLabel } from '../format'
 import type { ThreadDoc, ThreadMessage } from '../types'
 import { AttachmentTile, isBodyPart } from './AttachmentPreview'
@@ -88,11 +91,15 @@ export default function ThreadDialog({ source, threadId, messageKey, onClose }: 
   const [doc, setDoc] = useState<ThreadDoc | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [original, setOriginal] = useState(false)
+  const [summarizing, setSummarizing] = useState(false)
+  const [focus, setFocus] = useState<string | undefined>(messageKey)
 
+  useEffect(() => { setFocus(messageKey) }, [messageKey, threadId])
   useEffect(() => {
     if (!threadId) return
     setDoc(null)
     setError(null)
+    setSummarizing(false)
     getJson<ThreadDoc>(`/api/sources/${source}/threads/${threadId}`).then(setDoc).catch((e: Error) => setError(e.message))
   }, [source, threadId])
 
@@ -109,13 +116,24 @@ export default function ThreadDialog({ source, threadId, messageKey, onClose }: 
         <IconButton onClick={onClose} sx={{ position: 'absolute', right: 12, top: 12 }}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
-        <FormControlLabel control={<Switch checked={original} onChange={e => setOriginal(e.target.checked)} />}
-                          label="Show original text (with quotes and signatures)" sx={{ mb: 1 }} />
+        <Stack direction="row" sx={{ alignItems: 'center', mb: 1, gap: 1, flexWrap: 'wrap' }}>
+          <FormControlLabel control={<Switch checked={original} onChange={e => setOriginal(e.target.checked)} />}
+                            label="Show original text (with quotes and signatures)" sx={{ flexGrow: 1 }} />
+          <Button variant={summarizing ? 'contained' : 'outlined'} startIcon={<AutoAwesomeIcon />} disabled={!doc}
+                  onClick={() => setSummarizing(true)}>Summarize</Button>
+        </Stack>
+        {doc && summarizing && (
+          <Box sx={{ mb: 2 }}>
+            <SummaryPanel source={source} onClose={() => setSummarizing(false)}
+                          refs={doc.messages.map(m => ({ threadId: doc.threadId, messageKey: m.key }))}
+                          onCite={n => setFocus(doc.messages[n - 1]?.key)} />
+          </Box>
+        )}
         {error && <Alert severity="error">{error}</Alert>}
         {!doc && !error && <Box sx={{ display: 'grid', placeItems: 'center', py: 6 }}><CircularProgress /></Box>}
         <Stack spacing={2}>
           {doc?.messages.map(m => (
-            <MessageCard key={m.key} source={source} message={m} highlight={m.key === messageKey} original={original} />
+            <MessageCard key={m.key} source={source} message={m} highlight={m.key === focus} original={original} />
           ))}
         </Stack>
       </DialogContent>

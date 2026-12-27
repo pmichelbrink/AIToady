@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -21,7 +21,6 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward'
 import FolderIcon from '@mui/icons-material/Folder'
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFileOutlined'
 import MailIcon from '@mui/icons-material/MailOutline'
-import { getJson } from '../api'
 import { formatBytes, store, stored } from '../format'
 
 interface Entry {
@@ -37,7 +36,10 @@ interface Listing {
   entries: Entry[]
   places: { name: string; path: string }[]
   truncated: boolean
+  missing: string | null   // the requested path did not exist; this is its nearest existing parent
 }
+
+const TIMEOUT_MS = 20000
 
 /** Pick an archive file or a folder on the host machine. */
 export default function BrowseDialog({ open, initialPath, onClose, onSelect }: {
@@ -51,25 +53,49 @@ export default function BrowseDialog({ open, initialPath, onClose, onSelect }: {
   const [selected, setSelected] = useState<Entry | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const pending = useRef<AbortController | null>(null)
 
   const load = useCallback(async (path: string) => {
+    // Only the latest request counts, and none may spin forever if the server stops answering.
+    pending.current?.abort()
+    const controller = new AbortController()
+    pending.current = controller
+    const timer = window.setTimeout(() => controller.abort('timeout'), TIMEOUT_MS)
     setLoading(true)
     setError(null)
     try {
-      const data = await getJson<Listing>(`/api/browse?path=${encodeURIComponent(path)}`)
+      const response = await fetch(`/api/browse?path=${encodeURIComponent(path)}`, { signal: controller.signal })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `${response.status} ${response.statusText}`)
+      if (pending.current !== controller) return
+      const data = body as Listing
       setListing(data)
       setTyped(data.path)
       setSelected(null)
       store('browsePath', data.path)
     } catch (e) {
-      setError((e as Error).message)
+      if (pending.current !== controller) return
+      setError(controller.signal.reason === 'timeout'
+        ? `The server did not answer within ${TIMEOUT_MS / 1000} seconds. Check that it is still running, then try again.`
+        : controller.signal.aborted ? null : (e as Error).message === 'Failed to fetch'
+          ? 'Cannot reach the server. Check that it is still running.' : (e as Error).message)
     } finally {
-      setLoading(false)
+      window.clearTimeout(timer)
+      if (pending.current === controller) setLoading(false)
     }
   }, [])
 
+  // Start from the path in the text box each time the dialog opens, never from the last listing.
   useEffect(() => {
-    if (open) void load(initialPath || stored('browsePath') || '')
+    if (!open) {
+      pending.current?.abort()
+      return
+    }
+    const start = initialPath.trim() || stored('browsePath') || ''
+    setListing(null)
+    setSelected(null)
+    setTyped(start)
+    void load(start)
   }, [open, initialPath, load])
 
   const archives = listing?.entries.filter(e => e.kind === 'mbox' || e.kind === 'eml').length ?? 0
@@ -101,7 +127,14 @@ export default function BrowseDialog({ open, initialPath, onClose, onSelect }: {
           </Stack>
         )}
         {loading && <LinearProgress />}
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && (
+          <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(typed)}>Retry</Button>}>
+            {error}
+          </Alert>
+        )}
+        {listing?.missing && !error && (
+          <Alert severity="info">"{listing.missing}" was not found, so its nearest existing folder is shown.</Alert>
+        )}
         <Box sx={{ flexGrow: 1, overflow: 'auto', border: 1, borderColor: 'divider', borderRadius: 2, minHeight: 300, maxHeight: '50vh' }}>
           <List dense disablePadding>
             {listing?.entries.length === 0 && (

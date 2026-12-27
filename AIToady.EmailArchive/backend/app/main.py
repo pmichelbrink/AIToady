@@ -37,6 +37,7 @@ from .query import answer
 from .results_query import MAX_MESSAGES as MAX_RESULT_MESSAGES
 from .results_query import answer_results
 from .remote_access import COOKIE_MAX_AGE, COOKIE_NAME, AccessError, AccessManager
+from .reclean import needs_reclean, run_reclean
 from .search import VectorCache
 from .sender_filters import count_matching, load_rules, normalize_rule, save_rules
 from .sender_filters import suggestions as sender_suggestions
@@ -62,10 +63,23 @@ async def lifespan(app: FastAPI):
     log.info("Data directory: %s", settings.data_dir)
     threading.Thread(target=_backfill_details_indexes, args=(app.state.store,),
                      name="details-index", daemon=True).start()
+    _start_reclean(app.state.store, app.state.jobs)
     if not settings.require_access_code:
         log.warning("requireAccessCode is off: anyone on the network can read the extracted email.")
     yield
     await app.state.hub.close()
+
+
+def _start_reclean(store: SourceStore, jobs: JobManager) -> None:
+    """Re-clean sources extracted with an older cleaner, as a job so extraction waits for it."""
+    try:
+        outdated = [s for s in store.list() if needs_reclean(s)]
+    except Exception:
+        log.exception("Could not check which sources need cleaning again")
+        return
+    if outdated:
+        log.info("Cleaning again: %s", ", ".join(s.name for s in outdated))
+        jobs.start("clean", ",".join(s.slug for s in outdated), lambda job: run_reclean(job, outdated))
 
 
 def _backfill_details_indexes(store: SourceStore) -> None:
@@ -137,7 +151,7 @@ class AccessRequest(BaseModel):
 
 
 @app.post("/api/access/request")
-async def request_access(request: Request, body: AccessRequest):
+def request_access(request: Request, body: AccessRequest):
     if is_local(request):
         raise HTTPException(status_code=400, detail="This machine is the host and does not need a code.")
     ip = request.client.host if request.client else "unknown"
@@ -152,7 +166,7 @@ class AccessVerify(BaseModel):
 
 
 @app.post("/api/access/verify")
-async def verify_access(request: Request, body: AccessVerify):
+def verify_access(request: Request, body: AccessVerify):
     ip = request.client.host if request.client else "unknown"
     token = request.app.state.access.verify(body.requestId, body.code, ip)
     response = JSONResponse({"ok": True})
@@ -163,30 +177,30 @@ async def verify_access(request: Request, body: AccessVerify):
 
 
 @app.get("/api/access/requests", dependencies=host_only)
-async def access_requests(request: Request):
+def access_requests(request: Request):
     return request.app.state.access.requests()
 
 
 @app.post("/api/access/requests/{request_id}/deny", dependencies=host_only)
-async def deny_access(request: Request, request_id: str):
+def deny_access(request: Request, request_id: str):
     request.app.state.access.deny(request_id)
     return {"ok": True}
 
 
 @app.get("/api/access/devices", dependencies=host_only)
-async def access_devices(request: Request):
+def access_devices(request: Request):
     return request.app.state.access.devices()
 
 
 @app.delete("/api/access/devices/{device_id}", dependencies=host_only)
-async def revoke_device(request: Request, device_id: int):
+def revoke_device(request: Request, device_id: int):
     if not request.app.state.access.revoke(device_id):
         raise HTTPException(status_code=404, detail="Device not found.")
     return {"ok": True}
 
 
 @app.get("/api/sources")
-async def list_sources(request: Request):
+def list_sources(request: Request):
     return [s.summary() for s in _store(request).list()]
 
 
@@ -195,7 +209,7 @@ class NewSource(BaseModel):
 
 
 @app.post("/api/sources", dependencies=host_only)
-async def create_source(request: Request, body: NewSource):
+def create_source(request: Request, body: NewSource):
     try:
         return _store(request).create(body.name).summary()
     except ValueError as exc:
@@ -203,7 +217,7 @@ async def create_source(request: Request, body: NewSource):
 
 
 @app.get("/api/sources/{slug}/archives", dependencies=host_only)
-async def list_archives(request: Request, slug: str):
+def list_archives(request: Request, slug: str):
     conn = _source(request, slug).connect()
     try:
         return [dict(r) for r in conn.execute("SELECT * FROM archives ORDER BY id DESC LIMIT 200")]
@@ -220,7 +234,7 @@ def open_in_file_manager(path: Path) -> None:
 
 
 @app.post("/api/sources/{slug}/open-folder", dependencies=host_only)
-async def open_source_folder(request: Request, slug: str):
+def open_source_folder(request: Request, slug: str):
     source = _source(request, slug)
     try:
         open_in_file_manager(source.root)
@@ -268,7 +282,7 @@ class SkipRules(BaseModel):
 
 
 @app.put("/api/sources/{slug}/skip-senders", dependencies=host_only)
-async def put_skip_senders(request: Request, slug: str, body: SkipRules):
+def put_skip_senders(request: Request, slug: str, body: SkipRules):
     source = _source(request, slug)
     rules = []
     for item in body.rules:
@@ -299,7 +313,7 @@ async def remove_skipped(request: Request, slug: str):
 
 
 @app.get("/api/sources/{slug}/threads/{thread_id}")
-async def get_thread(request: Request, slug: str, thread_id: str, full: bool = False):
+def get_thread(request: Request, slug: str, thread_id: str, full: bool = False):
     doc = _source(request, slug).load_thread(thread_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Conversation not found.")
@@ -368,7 +382,7 @@ INLINE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp
 
 
 @app.get("/api/sources/{slug}/attachments/{sha}")
-async def get_attachment(request: Request, slug: str, sha: str, name: str = "attachment", inline: bool = False,
+def get_attachment(request: Request, slug: str, sha: str, name: str = "attachment", inline: bool = False,
                          type: str = ""):
     """Download an attachment. With inline=1, images and PDFs open in the browser instead.
 
@@ -446,13 +460,20 @@ def _places() -> list[dict]:
 
 
 @app.get("/api/browse", dependencies=host_only)
-async def browse(path: str = ""):
-    """List a folder on the host so the UI can pick an archive file or folder."""
-    folder = Path(path.strip().strip('"')) if path.strip() else Path.home()
+def browse(path: str = ""):
+    """List a folder on the host so the UI can pick an archive file or folder.
+
+    A path that no longer exists opens its nearest existing parent folder instead.
+    """
+    requested = Path(path.strip().strip('"')) if path.strip() else Path.home()
+    folder = requested
     if folder.is_file():
         folder = folder.parent
+    while not folder.is_dir() and folder.parent != folder:
+        folder = folder.parent
     if not folder.is_dir():
-        raise HTTPException(status_code=400, detail=f"'{folder}' is not a folder.")
+        raise HTTPException(status_code=400, detail=f"'{requested}' is not a folder.")
+    missing = str(requested) if folder != requested and not requested.is_file() else None
     folder = folder.resolve()
     entries = []
     try:
@@ -474,11 +495,11 @@ async def browse(path: str = ""):
     entries.sort(key=lambda e: (e["kind"] != "folder", e["name"].lower()))
     parent = str(folder.parent) if folder.parent != folder else None
     return {"path": str(folder), "parent": parent, "entries": entries, "places": _places(),
-            "truncated": len(entries) >= MAX_BROWSE_ENTRIES}
+            "truncated": len(entries) >= MAX_BROWSE_ENTRIES, "missing": missing}
 
 
 @app.post("/api/scan", dependencies=host_only)
-async def scan(body: ScanRequest):
+def scan(body: ScanRequest):
     path = Path(body.path.strip().strip('"'))
     return {"files": _scan(path)}
 
@@ -586,6 +607,8 @@ class ResultsQuestion(BaseModel):
     model: str
     question: str = Field(min_length=1, max_length=4000)
     messages: list[MessageRef] = Field(min_length=1, max_length=MAX_RESULT_MESSAGES)
+    original: bool = False  # full text with quotes and signatures, as in the viewer's "Show original text"
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)  # earlier questions and answers
 
 
 @app.post("/api/sources/{slug}/ask-results")
@@ -597,7 +620,9 @@ async def ask_results(request: Request, slug: str, body: ResultsQuestion):
 
     async def stream():
         try:
-            async for event in answer_results(source, hub, body.model, body.question, refs, settings.num_ctx):
+            async for event in answer_results(source, hub, body.model, body.question, refs, settings.num_ctx,
+                                              original=body.original,
+                                              history=[t.model_dump() for t in body.history]):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         except LLMError as exc:
             yield json.dumps({"type": "error", "message": str(exc)}) + "\n"

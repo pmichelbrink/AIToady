@@ -47,7 +47,7 @@ All dates are ISO 8601. Text is UTF-8. Paths are relative to the source folder a
       "headers": [["From", "Alice <alice@example.com>"], ["Subject", "..."]],
       "bodyText": "original text/plain body, or null",
       "bodyHtml": "original text/html body, or null",
-      "cleanText": "text given to the LLM: no quoted replies, no signature",
+      "cleanText": "text given to the LLM: no quoted replies, no signature; forwarded messages kept",
       "signature": "the signature that was removed from cleanText",
       "quotedTextRemoved": true,
       "attachments": [

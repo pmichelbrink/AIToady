@@ -135,7 +135,14 @@ Changing the embedding model rebuilds that source's index. The chat model can ch
     and 30% of that sender's messages. After each extraction, the conversations it touched are
     cleaned again using the final counts.
 
-  The original bodies are always kept unchanged.
+  Forwarded messages are kept in full after the sender's own text. A forward starts at a marker
+  ("---------- Forwarded message ---------", "Begin forwarded message:") or, when the subject
+  starts with "Fw:"/"Fwd:", at a "From:/Sent:" block or quoted text. A reply that quotes a forward
+  still drops the quote.
+
+  The original bodies are always kept unchanged. When the cleaning rules change, the server cleans
+  existing conversations again at startup (a "clean" job); then run **Update index** for the
+  conversations that changed.
 - **Retrieval** combines vector similarity with SQLite FTS5 keyword search (reciprocal rank
   fusion). Names, invoice numbers and exact phrases are found even when embeddings miss them.
   Up to 12 messages are passed to the model, limited to what fits in `numCtx` (default 16384 tokens).

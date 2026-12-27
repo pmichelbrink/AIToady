@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from .details import _like
+from .orders import is_order_sum_question
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +47,10 @@ _FILTER_CUE = re.compile(
     r"(last|past|this|next|previous) (week|month|year|spring|summer|fall|autumn|winter|\d+ \w+)|"
     r"spring|summer|autumn|winter|christmas|thanksgiving|january|february|march|april|june|july|august|"
     r"september|october|november|december)\b", re.I)  # not "may": too often a verb
+# Questions about every matching email, which the few most relevant emails cannot answer.
+_EVERY_CUE = re.compile(r"\b(sum|total|totals|add (?:up|together)|how much|spent|spend|spending|average|"
+                        r"(?:list|summari[sz]e|find|show) (?:all|every|each)|every (?:one|email|order|time)|"
+                        r"each (?:email|order|one))\b", re.I)
 _COUNT_CUE = re.compile(r"\b(how many|how much (e-?)?mail|number of|count|how often|total number)\b", re.I)
 
 
@@ -193,6 +198,14 @@ def read_rules(question: str, today: date | None = None) -> tuple[QuestionFilter
     # mistaken for filters the rules missed.
     rest = _ROLE_WORDS.sub(" ", text).replace(_SPAN, " ")
     return found, re.sub(r"\s+", " ", rest).strip()
+
+
+def needs_every_email(question: str) -> bool:
+    if is_order_sum_question(question):
+        return True
+    if _COUNT_CUE.search(question):  # "how many in total" is answered by the exact count
+        return False
+    return bool(_EVERY_CUE.search(question))
 
 
 def needs_llm(rest: str, found: QuestionFilter, has_history: bool) -> bool:

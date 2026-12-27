@@ -19,6 +19,7 @@ import TableSortLabel from '@mui/material/TableSortLabel'
 import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesomeOutlined'
 import ClearIcon from '@mui/icons-material/ClearAll'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import DownloadIcon from '@mui/icons-material/DownloadOutlined'
@@ -28,6 +29,7 @@ import { SourcePicker } from '../components/Pickers'
 import { AttachmentThumbnail, isBodyPart } from '../components/AttachmentPreview'
 import DateField from '../components/DateField'
 import ResultsQuestion from '../components/ResultsQuestion'
+import { SummaryDialog } from '../components/Summary'
 import ThreadDialog from '../components/ThreadDialog'
 import { dayToDate, parseLooseDate } from '../dates'
 import { formatBytes, formatDate, formatNumber, store, stored } from '../format'
@@ -208,6 +210,7 @@ export default function DetailsSearchPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [open, setOpen] = useState<FoundMessage | null>(null)
+  const [summary, setSummary] = useState<FoundMessage | null>(null)
   const latest = useRef(0)
   const isHost = session?.isHost ?? false
 
@@ -321,6 +324,7 @@ export default function DetailsSearchPage() {
                 <Table size="small" sx={{ minWidth: 1100 }}>
                   <TableHead>
                     <TableRow>
+                      <TableCell padding="checkbox" />
                       <TableCell align="right" sx={{ width: 48 }}>#</TableCell>
                       {header('date', 'Date', 'Sort by date')}
                       {header('from', 'From', 'Sort by sender')}
@@ -332,6 +336,13 @@ export default function DetailsSearchPage() {
                   <TableBody>
                     {data.results.map((m, i) => (
                       <TableRow key={`${m.threadId}|${m.messageKey}`} hover sx={{ verticalAlign: 'top' }}>
+                        <TableCell padding="checkbox">
+                          <Tooltip title="Summarize this email">
+                            <IconButton size="small" color="primary" onClick={() => setSummary(m)}>
+                              <AutoAwesomeIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </TableCell>
                         <TableCell align="right" sx={{ color: 'text.secondary' }}>{i + 1}</TableCell>
                         <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(m.date)}</TableCell>
                         <TableCell sx={{ overflowWrap: 'anywhere', minWidth: 150, maxWidth: 240 }}>{m.from}</TableCell>
@@ -369,6 +380,8 @@ export default function DetailsSearchPage() {
       )}
 
       <ThreadDialog source={source} threadId={open?.threadId ?? null} messageKey={open?.messageKey} onClose={() => setOpen(null)} />
+      <SummaryDialog source={source} email={summary} onClose={() => setSummary(null)}
+                     onOpen={() => { setOpen(summary); setSummary(null) }} />
     </Stack>
   )
 }

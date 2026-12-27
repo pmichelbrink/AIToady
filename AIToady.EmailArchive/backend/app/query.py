@@ -4,13 +4,14 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 from datetime import date
-from urllib.parse import quote
 
 from . import question_filters
 from .details import ensure_index as ensure_details_index
 from .indexer import message_header
 from .llm import LlmHub, prompt_char_budget, query_text
 from .question_filters import QuestionFilter
+from .results_query import MAX_MESSAGES as MAX_RESULT_MESSAGES
+from .results_query import answer_results, source_ref
 from .search import VectorCache, hybrid_search
 from .store import Source, get_meta
 
@@ -28,10 +29,6 @@ database count is given, use it for questions about how many emails there are. W
 present the number of emails you were shown as a total: say you can only see a sample, and that
 naming a sender's address or a date range in the question gives an exact count."""
 MAX_FILTER_KEYS = 5000
-
-
-def _attachment_url(source: Source, att: dict) -> str:
-    return f"/api/sources/{source.slug}/attachments/{att['sha256']}?name={quote(att['filename'])}"
 
 
 def _filter_matches(source: Source, filt: QuestionFilter) -> dict:
@@ -146,6 +143,16 @@ async def answer(source: Source, hub: LlmHub, cache: VectorCache, chat_model: st
         else:
             yield {"type": "filter", "description": filt.describe(), "total": match["total"], "dropped": None}
 
+    if match and match["total"] and question_filters.needs_every_email(question):
+        # Sums, averages and "list all" need every matching email, not the most relevant few.
+        refs = match["newest"][:MAX_RESULT_MESSAGES][::-1]  # oldest first
+        if match["total"] > len(refs):
+            yield {"type": "notice", "message": f"Only the newest {len(refs):,} of {match['total']:,} matching "
+                                                "emails were read. Narrow the dates to cover the rest."}
+        async for event in answer_results(source, hub, chat_model, question, refs, num_ctx, with_sources=True):
+            yield event
+        return
+
     query_vector = (await hub.embed(embed_model, [query_text(embed_model, question)]))[0]
     found = await asyncio.to_thread(_retrieve, source, cache, query_vector, question, max_messages,
                                     match["chunks"] if match else None, match["newest"] if match else None)
@@ -160,18 +167,7 @@ async def answer(source: Source, hub: LlmHub, cache: VectorCache, chat_model: st
             break
         budget -= len(block)
         blocks.append(block)
-        sender = m.get("from") or {}
-        sources.append({
-            "n": n, "threadId": doc["threadId"], "messageKey": m["key"],
-            "subject": m.get("subject") or doc.get("subject") or "(no subject)",
-            "from": sender.get("name") or sender.get("address") or "",
-            "fromAddress": sender.get("address") or "",
-            "date": m.get("date"),
-            "snippet": (m.get("cleanText") or "")[:240],
-            "attachments": [{"filename": a["filename"], "size": a["size"], "contentType": a["contentType"],
-                             "url": _attachment_url(source, a)}
-                            for a in m.get("attachments", []) if a.get("disposition") != "inline"],
-        })
+        sources.append(source_ref(source, n, doc, m))
     yield {"type": "sources", "sources": sources}
 
     facts = f"{_facts(filt, match, len(blocks))}\n\n" if match else ""

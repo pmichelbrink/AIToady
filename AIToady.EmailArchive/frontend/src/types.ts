@@ -72,7 +72,7 @@ export interface LogEntry {
 
 export interface JobSnapshot {
   id: string
-  kind: 'extract' | 'index' | 'remove'
+  kind: 'extract' | 'index' | 'remove' | 'clean'
   source: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   started: string
@@ -217,6 +217,8 @@ export type ResultsEvent =
 
 export type QueryEvent =
   | { type: 'filter'; description: string; total: number | null; dropped: string | null }
+  | { type: 'progress'; message: string; step: number; steps: number }
+  | { type: 'notice'; message: string }
   | { type: 'sources'; sources: SourceRef[] }
   | { type: 'token'; text: string }
   | { type: 'thinking' }

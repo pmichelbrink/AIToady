@@ -10,12 +10,11 @@ Changed conversations lose their vector chunks and show as pending on the Index 
 import sqlite3
 from collections import defaultdict
 
-from .details import delete_thread_details, ensure_index, write_thread_details
-from .extractor import content_hash, finalize_doc
+from .details import delete_thread_details, ensure_index
+from .extractor import finalize_doc, update_thread_row
 from .jobs import Job
 from .sender_filters import SenderFilter, load_rules
 from .store import SHA_RE, Source, get_meta, set_meta
-from .subjects import normalize_subject
 from .thumbnails import _paths as thumbnail_paths
 
 _COMMIT_EVERY = 200
@@ -44,16 +43,6 @@ def preview(source: Source) -> dict:
     messages = sum(len(keys) for keys in found.values())
     emptied = sum(1 for tid, keys in found.items() if counts.get(tid, 0) <= len(keys))
     return {"messages": messages, "threads": len(found), "threadsDeleted": emptied}
-
-
-def _update_thread_row(conn: sqlite3.Connection, doc: dict) -> None:
-    people = " ".join(sorted(p["address"].lower() for p in doc["participants"] if p.get("address")))
-    conn.execute(
-        "UPDATE threads SET subject = ?, subject_norm = ?, participants = ?, first_date = ?, last_date = ?, "
-        "message_count = ?, content_hash = ? WHERE thread_id = ?",
-        (doc["subject"], normalize_subject(doc["subject"]), people, doc["firstDate"], doc["lastDate"],
-         doc["messageCount"], content_hash(doc), doc["threadId"]))
-    write_thread_details(conn, doc)
 
 
 def _delete_thread(conn: sqlite3.Connection, source: Source, thread_id: str) -> None:
@@ -103,7 +92,7 @@ def run_purge(job: Job, source: Source) -> None:
                     kept_files.update(a["sha256"] for a in m.get("attachments", []) if a.get("sha256"))
                 finalize_doc(doc)
                 source.save_thread(doc)
-                _update_thread_row(conn, doc)
+                update_thread_row(conn, doc)
                 conn.execute("DELETE FROM chunks WHERE thread_id = ?", (thread_id,))
                 conn.executemany("UPDATE message_keys SET present = 0 WHERE key = ?", [(m["key"],) for m in gone])
                 job.add("threadsUpdated")

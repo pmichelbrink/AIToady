@@ -39,7 +39,11 @@ interface Turn {
   status: 'searching' | 'thinking' | 'answering' | 'done' | 'error' | 'stopped'
   error?: string
   filter?: { description: string; total: number | null; dropped: string | null }
+  progress?: { message: string; step: number; steps: number }
+  notice?: string
 }
+
+const SHOWN_SOURCES = 12
 
 /** Which exact filter the server applied, so the user can see what the count covers. */
 function FilterNote({ filter }: { filter: NonNullable<Turn['filter']> }) {
@@ -68,12 +72,16 @@ const EXAMPLES = [
 ]
 
 function SourceList({ sources, onOpen }: { sources: SourceRef[]; onOpen: (s: SourceRef) => void }) {
+  const [all, setAll] = useState(false)
   if (!sources.length) return null
+  const shown = all ? sources : sources.slice(0, SHOWN_SOURCES)
   return (
     <Box sx={{ mt: 2 }}>
-      <Typography variant="caption" color="text.secondary">Sources</Typography>
+      <Typography variant="caption" color="text.secondary">
+        Sources{sources.length > SHOWN_SOURCES ? ` (${formatNumber(sources.length)} emails read)` : ''}
+      </Typography>
       <List dense disablePadding>
-        {sources.map(s => (
+        {shown.map(s => (
           <ListItemButton key={s.n} onClick={() => onOpen(s)} sx={{ borderRadius: 2, alignItems: 'flex-start', gap: 1.5 }}>
             <Avatar sx={{ width: 26, height: 26, fontSize: 13, bgcolor: 'primary.main', mt: 0.25 }}>{s.n}</Avatar>
             <Box sx={{ minWidth: 0, flexGrow: 1 }}>
@@ -94,6 +102,11 @@ function SourceList({ sources, onOpen }: { sources: SourceRef[]; onOpen: (s: Sou
           </ListItemButton>
         ))}
       </List>
+      {sources.length > SHOWN_SOURCES && (
+        <Button size="small" onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : `Show all ${formatNumber(sources.length)}`}
+        </Button>
+      )}
     </Box>
   )
 }
@@ -107,11 +120,15 @@ function Answer({ turn, onOpen }: { turn: Turn; onOpen: (s: SourceRef) => void }
       {waiting && (
         <Box sx={{ mb: 1 }}>
           <Typography variant="body2" color="text.secondary">
-            {turn.status === 'searching' ? 'Searching your emails…' : `Thinking about ${turn.sources.length} emails…`}
+            {turn.progress ? `${turn.progress.message}${turn.progress.steps > 1 ? ` (step ${turn.progress.step} of ${turn.progress.steps})` : ''}…`
+              : turn.status === 'searching' ? 'Searching your emails…' : `Thinking about ${turn.sources.length} emails…`}
           </Typography>
-          <LinearProgress sx={{ mt: 1, borderRadius: 2 }} />
+          <LinearProgress sx={{ mt: 1, borderRadius: 2 }}
+                          variant={turn.progress && turn.progress.steps > 1 ? 'determinate' : 'indeterminate'}
+                          value={turn.progress ? ((turn.progress.step - 1) / turn.progress.steps) * 100 : 0} />
         </Box>
       )}
+      {turn.notice && <Alert severity="warning" sx={{ mb: 1.5 }}>{turn.notice}</Alert>}
       {turn.answer && (
         <AnswerMarkdown text={turn.answer}
                         onCite={n => { const s = find(n); if (s) onOpen(s) }}
@@ -170,6 +187,8 @@ export default function AskPage() {
     try {
       await streamQuery({ source, model, question: q, history }, event => {
         if (event.type === 'filter') update(id, { filter: { description: event.description, total: event.total, dropped: event.dropped } })
+        else if (event.type === 'progress') update(id, t => ({ progress: event, status: t.answer ? t.status : 'thinking' }))
+        else if (event.type === 'notice') update(id, { notice: event.message })
         else if (event.type === 'sources') update(id, { sources: event.sources, status: 'thinking' })
         else if (event.type === 'thinking') update(id, t => (t.answer ? {} : { status: 'thinking' }))
         else if (event.type === 'token') update(id, t => ({ answer: t.answer + event.text, status: 'answering' }))

@@ -125,6 +125,16 @@ def test_a_filter_guess_that_matches_nothing_is_dropped(mail):
     assert "Exact database count" not in hub.prompts[0]
 
 
+def test_sums_over_a_filter_read_every_matching_email(mail):
+    hub = FakeHub()
+    events = _ask(mail, hub, "Sum all the order totals from pm@gmail.com")
+    sources = next(e for e in events if e["type"] == "sources")["sources"]
+    assert len(sources) == 15  # all of them, not the 3 most relevant
+    assert all(p.startswith("These are emails") for p in hub.prompts)
+    assert any(e["type"] == "progress" for e in events) and events[-1]["type"] == "done"
+    assert "no order totals in the 15 emails" in "".join(e["text"] for e in events if e["type"] == "token")
+
+
 def test_questions_without_filters_skip_the_extra_call(mail):
     hub = FakeHub()
     events = _ask(mail, hub, "What did they say hello about?")

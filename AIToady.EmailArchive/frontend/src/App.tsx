@@ -40,7 +40,7 @@ function Shell() {
   const navigate = useNavigate()
   const isHost = session?.isHost ?? false
   const authorized = session?.authorized ?? false
-  const tabs = authorized ? [{ path: '/', label: 'Ask' }, { path: '/search', label: 'Email Details Search' }] : []
+  const tabs = authorized ? [{ path: '/', label: 'Ask' }, { path: '/search', label: 'Search' }] : []
   if (isHost) tabs.push({ path: '/extract', label: 'Extract' }, { path: '/index', label: 'Vector Index' })
   const current = tabs.some(t => t.path === location.pathname) ? location.pathname : '/'
 

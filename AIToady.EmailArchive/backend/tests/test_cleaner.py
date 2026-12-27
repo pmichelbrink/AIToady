@@ -68,6 +68,40 @@ def test_html_to_text_keeps_structure_and_marks_blockquotes():
     assert "p{}" not in text
 
 
+GMAIL_FORWARD = ("FYI, see below.\n\n-- \nAnn\n\n---------- Forwarded message ---------\n"
+                 "From: Carol <c@example.com>\nDate: Mon, Jan 1, 2024 at 9:00 AM\nSubject: Trip\nTo: Ann <a@example.com>\n\n"
+                 "The flight leaves at 9am.\n\nOn Sun, Dec 31, 2023 at 8:00 PM Bob <b@example.com> wrote:\n> Which flight?")
+
+
+def test_forwarded_message_is_kept_after_the_senders_own_text():
+    result = clean_message(GMAIL_FORWARD, None, "a@example.com", None, subject="Fwd: Trip")
+    assert result.text.startswith("FYI, see below.\n\n---------- Forwarded message ---------\nFrom: Carol")
+    assert "The flight leaves at 9am." in result.text
+    assert "Which flight?" in result.text           # the forwarded conversation is kept as sent
+    assert result.signature == "--\nAnn"            # the forwarder's signature still goes
+
+
+def test_forward_markers_count_without_a_forward_subject():
+    text = "Look at this\n\nBegin forwarded message:\n\nFrom: Carol <c@example.com>\nSubject: Trip\n\nFlight at 9."
+    assert "Flight at 9." in clean_message(text, None, "", None, subject="Trip").text
+
+
+def test_outlook_and_yahoo_forwards_need_the_forward_subject():
+    outlook = ("See below\n\n________________________________\nFrom: Carol <c@example.com>\n"
+               "Sent: Monday, January 1, 2024 9:00 AM\nTo: Dan\nSubject: Budget\n\nPlease approve.")
+    assert "Please approve." in clean_message(outlook, None, "", None, subject="FW: Budget").text
+    assert clean_message(outlook, None, "", None, subject="Re: Budget").text == "See below"
+    yahoo = "--- On Mon, 9/19/11, Judy <j@example.com> wrote:\n\n> Ingredients: butter\n> sugar"
+    text = clean_message(yahoo, None, "", None, subject="Fw: Easy Lemon Bars").text
+    assert "Ingredients: butter\nsugar" in text
+
+
+def test_a_reply_that_quotes_a_forward_still_drops_the_quote():
+    text = ("Thanks!\n\nOn Mon, Jan 1, 2024 at 10:00 AM Ann <a@example.com> wrote:\n"
+            "> ---------- Forwarded message ---------\n> From: Carol\n> Flight at 9.")
+    assert clean_message(text, None, "", None, subject="Re: Fwd: Trip").text == "Thanks!"
+
+
 def test_clean_message_uses_html_when_no_plain_text():
     result = clean_message(None, "<div>Main point</div><blockquote>quoted</blockquote>", "", None)
     assert result.text == "Main point"

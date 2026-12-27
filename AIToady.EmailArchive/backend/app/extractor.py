@@ -75,6 +75,17 @@ def finalize_doc(doc: dict) -> None:
     doc["updated"] = utc_now()
 
 
+def update_thread_row(conn: sqlite3.Connection, doc: dict) -> None:
+    """Store a saved conversation's summary row and details. A new content hash marks it for re-indexing."""
+    people = " ".join(sorted(p["address"].lower() for p in doc["participants"] if p.get("address")))
+    conn.execute(
+        "UPDATE threads SET subject = ?, subject_norm = ?, participants = ?, first_date = ?, "
+        "last_date = ?, message_count = ?, content_hash = ? WHERE thread_id = ?",
+        (doc["subject"], normalize_subject(doc["subject"]), people, doc["firstDate"], doc["lastDate"],
+         doc["messageCount"], content_hash(doc), doc["threadId"]))
+    write_thread_details(conn, doc)
+
+
 class Extractor:
     def __init__(self, source: Source, job: Job, save_raw_eml: bool = False):
         self.source = source
@@ -368,7 +379,8 @@ class Extractor:
                 "sha256": sha, "path": rel, "contentId": att.content_id, "disposition": att.disposition}
 
     def _message_record(self, msg: ParsedMessage, archive: Path, offset: int, raw: bytes) -> dict:
-        cleaned = clean_message(msg.body_text, msg.body_html, msg.sender_address, self.stats, observe=True)
+        cleaned = clean_message(msg.body_text, msg.body_html, msg.sender_address, self.stats, observe=True,
+                                subject=msg.subject)
         if cleaned.signature:
             self.job.add("signaturesFound")
         record = {
@@ -423,13 +435,7 @@ class Extractor:
 
     def _update_thread_row(self, doc: dict) -> None:
         assert self.conn is not None
-        people = " ".join(sorted(p["address"].lower() for p in doc["participants"] if p.get("address")))
-        self.conn.execute(
-            "UPDATE threads SET subject = ?, subject_norm = ?, participants = ?, first_date = ?, "
-            "last_date = ?, message_count = ?, content_hash = ? WHERE thread_id = ?",
-            (doc["subject"], normalize_subject(doc["subject"]), people, doc["firstDate"], doc["lastDate"],
-             doc["messageCount"], content_hash(doc), doc["threadId"]))
-        write_thread_details(self.conn, doc)
+        update_thread_row(self.conn, doc)
 
     def _load_signature_stats(self) -> None:
         assert self.conn is not None
@@ -464,7 +470,8 @@ class Extractor:
             changed = False
             for m in doc["messages"]:
                 sender = ((m.get("from") or {}).get("address") or "").lower()
-                cleaned = clean_message(m.get("bodyText"), m.get("bodyHtml"), sender, self.stats)
+                cleaned = clean_message(m.get("bodyText"), m.get("bodyHtml"), sender, self.stats,
+                                        subject=m.get("subject") or "")
                 if cleaned.text != m.get("cleanText") or cleaned.signature != m.get("signature"):
                     if cleaned.signature and not m.get("signature"):
                         job.add("signaturesFound")

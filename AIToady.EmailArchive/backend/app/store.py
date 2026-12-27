@@ -16,6 +16,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .cleaner import CLEAN_VERSION
+
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 THREAD_ID_RE = re.compile(r"^[0-9a-f]{16,40}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -289,5 +291,10 @@ class SourceStore:
         (folder / "source.json").write_text(
             json.dumps({"name": name, "created": created}, indent=2), encoding="utf-8")
         source = Source(folder, slug, name, created)
-        source.connect().close()
+        conn = source.connect()
+        try:  # a new source is extracted with the current cleaner, so it never needs re-cleaning
+            set_meta(conn, "clean_version", CLEAN_VERSION)
+            conn.commit()
+        finally:
+            conn.close()
         return source
